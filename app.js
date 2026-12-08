@@ -1,7 +1,7 @@
-import './backend.js?v=20261125-areasync2';
+import './backend.js?v=20261125-sessionfix1';
 await window.__duoduoBackendReady;
 
-const APP_VERSION = '1.28.71';
+const APP_VERSION = '1.28.72';
 const app = document.getElementById('app');
 const toastRegion = document.getElementById('toast-region');
 const modalRegion = document.getElementById('modal-region');
@@ -1310,7 +1310,9 @@ async function api(path, options = {}) {
   if (response.status === 401 && !path.endsWith('/api/login') && !path.endsWith('/api/register')) {
     clearSession();
     renderAuth('login');
-    throw new Error('登录已过期，请重新登录');
+    const message = '本设备登录已过期，请重新输入账号密码。多台设备请分别登录，不要共用同一会话。';
+    setTimeout(() => toast(message, 'error'), 50);
+    throw new Error(message);
   }
   const contentType = response.headers.get('Content-Type') || '';
   if (!response.ok) {
@@ -1426,6 +1428,7 @@ function clearSession() {
   state.adminSyncBusy = false;
   localStorage.removeItem('cr_token');
   localStorage.removeItem('cr_user');
+  localStorage.removeItem('duoduo_cloud_session_v1');
 }
 
 async function logout(render = true) {
@@ -1567,7 +1570,7 @@ function renderAuth(mode = 'login') {
       <section class="auth-panel">
         <div class="auth-card">
           <h2>${isLogin ? '登录工作台' : '申请正式账号'}</h2>
-          <p class="auth-sub">${isLogin ? '所有账号均使用云端工作台，登录后可在任意设备访问自己的项目。' : '首个正式账号自动成为超级管理员，其余账号须经管理员审核授权。'}</p>
+          <p class="auth-sub">${isLogin ? '所有账号均使用云端工作台。每台手机、平板和电脑请分别登录一次，各自建立独立会话。' : '首个正式账号自动成为超级管理员，其余账号须经管理员审核授权。'}</p>
           <div class="auth-tabs">
             <button type="button" class="${isLogin ? 'active' : ''}" data-auth-mode="login">登录</button>
             <button type="button" class="${!isLogin ? 'active' : ''}" data-auth-mode="register">注册</button>

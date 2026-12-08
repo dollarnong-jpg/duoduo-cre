@@ -297,7 +297,14 @@ async function refreshCloudSession(force = false) {
       method: 'POST',
       body: { refresh_token: session.refreshToken },
       token: CLOUD_CONFIG.anonKey,
-    }).then(payload => storeCloudSession(payload, session).accessToken).finally(() => {
+    }).then(payload => storeCloudSession(payload, session).accessToken).catch(error => {
+      const detail = `${error?.message || ''} ${error?.code || ''}`;
+      if ([400, 401].includes(Number(error?.status)) || /refresh token|invalid refresh|token not found|jwt expired/i.test(detail)) {
+        clearCloudSession();
+        throw Object.assign(new Error('登录已过期，本设备需要重新登录'), { status: 401, code: 'SESSION_EXPIRED' });
+      }
+      throw error;
+    }).finally(() => {
       cloudRefreshPromise = null;
     });
   }
@@ -511,7 +518,7 @@ function loadPyodideEngine() {
       const { loadPyodide } = await import(indexURL + 'pyodide.mjs');
       const pyodide = await loadPyodide({ indexURL });
       setBootText('正在初始化投资测算公式…');
-      const engineCode = await (await nativeFetch(new URL('./engine.py?v=20261125-areasync2', import.meta.url))).text();
+      const engineCode = await (await nativeFetch(new URL('./engine.py?v=20261125-sessionfix1', import.meta.url))).text();
       pyodide.FS.writeFile('/home/pyodide/engine.py', engineCode);
       await pyodide.runPythonAsync(`
 import json
@@ -4767,11 +4774,13 @@ window.fetch = async function duoduoFetch(input, init = {}) {
     if (!fastRequest) await loadPyodideEngine();
     return await handleApi(rawUrl, init);
   } catch (error) {
-    const status = Number(error?.status) || 500;
+    const detail = `${error?.message || ''} ${error?.code || ''}`;
+    const staleSession = /invalid refresh token|refresh token not found|refresh_token_not_found|jwt expired|session_expired/i.test(detail);
+    const status = staleSession ? 401 : (Number(error?.status) || 500);
     if (![401, 403, 404].includes(status)) console.error(error);
     return jsonResponse({
-      error: String(error?.message || error || '处理失败'),
-      code: error?.code || '',
+      error: staleSession ? '登录已过期，本设备需要重新输入账号密码' : String(error?.message || error || '处理失败'),
+      code: staleSession ? 'SESSION_EXPIRED' : (error?.code || ''),
       status: error?.accountStatus || '',
     }, status);
   }
