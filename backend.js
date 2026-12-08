@@ -504,6 +504,55 @@ function isoNow() {
 }
 
 let pyodidePromise = null;
+let standalonePyodideAssetsPromise = null;
+
+async function fetchJoinedParts(baseUrl, count) {
+  const chunks = [];
+  for (let index = 0; index < count; index += 1) {
+    const partUrl = `${baseUrl}.part${String(index).padStart(2, '0')}`;
+    const response = await nativeFetch(partUrl, { cache: 'force-cache' });
+    if (!response.ok) throw new Error(`计算组件下载失败（HTTP ${response.status}）`);
+    chunks.push(await response.arrayBuffer());
+  }
+  return new Blob(chunks);
+}
+
+async function prepareStandalonePyodideAssets(indexURL) {
+  if (standalonePyodideAssetsPromise) return standalonePyodideAssetsPromise;
+  standalonePyodideAssetsPromise = (async () => {
+    if (!('DecompressionStream' in window)) {
+      throw new Error('当前手机浏览器版本过旧，无法解压计算组件，请使用最新版Safari打开。');
+    }
+    setBootText('正在准备手机计算组件…');
+    const [wasmGzip, stdlibBlob] = await Promise.all([
+      fetchJoinedParts(new URL('pyodide.asm.wasm.gz', indexURL).href, 3),
+      fetchJoinedParts(new URL('python_stdlib.zip', indexURL).href, 6),
+    ]);
+    setBootText('正在解压投资测算内核…');
+    const decompressed = wasmGzip.stream().pipeThrough(new DecompressionStream('gzip'));
+    const wasmBlob = new Blob([await new Response(decompressed).arrayBuffer()], { type: 'application/wasm' });
+    return {
+      wasmUrl: URL.createObjectURL(wasmBlob),
+      stdlibUrl: URL.createObjectURL(stdlibBlob),
+    };
+  })().catch(error => {
+    standalonePyodideAssetsPromise = null;
+    throw error;
+  });
+  return standalonePyodideAssetsPromise;
+}
+
+function installStandalonePyodideFetch(assets) {
+  const originalFetch = window.fetch;
+  window.fetch = (input, init) => {
+    const raw = typeof input === 'string' ? input : input?.url || '';
+    const target = raw.includes('/pyodide.asm.wasm') ? assets.wasmUrl
+      : raw.includes('/python_stdlib.zip') ? assets.stdlibUrl
+      : '';
+    return nativeFetch(target || input, init);
+  };
+  return () => { window.fetch = originalFetch; };
+}
 
 function loadPyodideEngine() {
   if (pyodidePromise) return pyodidePromise;
@@ -514,11 +563,18 @@ function loadPyodideEngine() {
       // The service worker exposes the two large runtime files as one response
       // assembled from small same-origin parts. Wait until it controls this page
       // before Pyodide starts requesting its runtime.
-      await window.__duoduoSWReady;
-      const { loadPyodide } = await import(indexURL + 'pyodide.mjs');
-      const pyodide = await loadPyodide({ indexURL });
-      setBootText('正在初始化投资测算公式…');
-      const engineCode = await (await nativeFetch(new URL('./engine.py?v=20261208-loginhelp1', import.meta.url))).text();
+      const serviceWorkerRuntime = await window.__duoduoSWReady;
+      let restoreFetch = () => {};
+      if (!serviceWorkerRuntime) {
+        const standaloneAssets = await prepareStandalonePyodideAssets(indexURL);
+        restoreFetch = installStandalonePyodideFetch(standaloneAssets);
+      }
+      try {
+        const { loadPyodide } = await import(indexURL + 'pyodide.mjs');
+        const pyodide = await loadPyodide({ indexURL });
+        window.__duoduoPyodide = pyodide;
+        setBootText('正在初始化投资测算公式…');
+      const engineCode = await (await nativeFetch(new URL('./engine.py?v=20261208-mobileengine1', import.meta.url))).text();
       pyodide.FS.writeFile('/home/pyodide/engine.py', engineCode);
       await pyodide.runPythonAsync(`
 import json
@@ -535,9 +591,11 @@ def duo_normalize_model(model_json):
 def duo_calculate(model_json, include_sensitivity=True):
     return json.dumps(engine.calculate_model(json.loads(model_json), include_sensitivity=include_sensitivity), ensure_ascii=False)
 `);
-      window.__duoduoPyodide = pyodide;
-      setBootText('正在载入工作台…');
-      return pyodide;
+        setBootText('正在载入工作台…');
+        return pyodide;
+      } finally {
+        restoreFetch();
+      }
     } catch (error) {
       console.error(error);
       setBootText('载入失败，请刷新后重试');
@@ -4765,8 +4823,9 @@ window.fetch = async function duoduoFetch(input, init = {}) {
       '/api/admin/users', '/api/admin/audit', '/api/share/users',
     ];
     const method = String(init?.method || 'GET').toUpperCase();
-    const projectMetaRequest = method === 'GET' && url.pathname.endsWith('/api/projects') && url.searchParams.get('meta') === '1';
-    const fastRequest = projectMetaRequest || fastEndpoints.some(path => url.pathname.endsWith(path)) || /\/api\/admin\/users\/[0-9a-f-]+\/status$/i.test(url.pathname);
+    const projectListRequest = method === 'GET' && url.pathname.endsWith('/api/projects');
+    const projectMetaRequest = projectListRequest && url.searchParams.get('meta') === '1';
+    const fastRequest = projectListRequest || projectMetaRequest || fastEndpoints.some(path => url.pathname.endsWith(path)) || /\/api\/admin\/users\/[0-9a-f-]+\/status$/i.test(url.pathname);
     const needsXlsx = /\/api\/templates\//.test(url.pathname) || /\/api\/import-(shops|operating-budget|preopening-budget|market-comps|natural-year-adjustments)$/.test(url.pathname) || /\/export\/(xlsx|natural-year|shop-audit|preopening-budget-detail|operating-budget-detail)$/.test(url.pathname);
     const needsPptx = /\/export\/pptx$/.test(url.pathname);
     if (needsXlsx) await ensureXlsxLibrary();

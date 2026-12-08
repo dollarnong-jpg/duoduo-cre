@@ -141,6 +141,9 @@ def audit_defaults_and_units() -> None:
     require_text(backend, "code: 'SESSION_EXPIRED'", "invalid refresh tokens map to an expired session")
     require_text(app, "本设备登录已过期，请重新输入账号密码", "stale device sessions return to login")
     require_text(app, "每台手机、平板和电脑请分别登录一次", "cross-device login guidance is visible")
+    require_text(read("pyodide-loader.js"), "window.__duoduoSWReady = Promise.resolve(false)", "service-worker-less mobile browsers can fall back")
+    require_text(backend, "function prepareStandalonePyodideAssets(indexURL)", "mobile calculation runtime works without a service worker")
+    require_text(backend, "const projectListRequest = method === 'GET' && url.pathname.endsWith('/api/projects');", "project synchronization does not depend on the calculation engine")
     assert backend.count("pptTable(slide,") >= 10, "PPT tables should use the shared styled table helper"
     require_text(app, "cloudShareBaseUrl", "share messages use cloud relay")
     require_text(app, "config.shareUrl", "share relay configuration")
