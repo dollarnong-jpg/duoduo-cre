@@ -1,7 +1,7 @@
-import './backend.js?v=20261125-sessionfix1';
+import './backend.js?v=20261208-loginhelp1';
 await window.__duoduoBackendReady;
 
-const APP_VERSION = '1.28.72';
+const APP_VERSION = '1.28.73';
 const app = document.getElementById('app');
 const toastRegion = document.getElementById('toast-region');
 const modalRegion = document.getElementById('modal-region');
@@ -1401,11 +1401,18 @@ function saveSession(token, user) {
   state.user = user;
   localStorage.setItem('cr_token', token);
   localStorage.setItem('cr_user', JSON.stringify(user));
+  if (user?.username) localStorage.setItem('duoduo_last_username_v1', user.username);
   startShareInbox();
 }
 
 function clearSession() {
   stopShareInbox();
+  try {
+    const cachedUser = state.user || safeParse(localStorage.getItem('cr_user'));
+    const cloudSession = safeParse(localStorage.getItem('duoduo_cloud_session_v1'));
+    const remembered = cachedUser?.username || cloudSession?.username;
+    if (remembered) localStorage.setItem('duoduo_last_username_v1', remembered);
+  } catch (_) {}
   state.token = '';
   state.user = null;
   state.projects = [];
@@ -1551,6 +1558,7 @@ async function syncProjectsAfterFocus() {
 
 function renderAuth(mode = 'login') {
   const isLogin = mode === 'login';
+  const rememberedUsername = localStorage.getItem('duoduo_last_username_v1') || '';
   app.innerHTML = `
     <div class="auth-page">
       <section class="auth-visual">
@@ -1578,7 +1586,7 @@ function renderAuth(mode = 'login') {
           <div class="auth-alert" id="auth-alert"></div>
           <form id="auth-form">
             ${!isLogin ? '<div class="field"><label>姓名 / 称呼</label><input class="input" name="displayName" autocomplete="name" placeholder="例如：王经理"></div>' : ''}
-            <div class="field"><label>用户名</label><input class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="输入用户名，无需输入 @"></div>
+            <div class="field"><label>登录用户名</label><input class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="输入注册用户名，无需输入 @" value="${escapeHtml(rememberedUsername)}"><small class="field-help">登录用户名不是左侧显示的“多多总”等显示名称。${rememberedUsername ? `本设备上次登录账号：${escapeHtml(rememberedUsername)}` : '请使用注册时设置的用户名'}。</small></div>
             <div class="field"><label>密码 <small>至少6位</small></label><input class="input" type="password" name="password" autocomplete="${isLogin ? 'current-password' : 'new-password'}" required placeholder="输入密码"></div>
             <button class="auth-submit" type="submit">${isLogin ? '进入工作台' : '提交注册申请'}</button>
           </form>
